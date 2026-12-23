@@ -2,6 +2,7 @@
 local-llm-webgpu-on-webmcu-ai
 
 
+DEPRECATED FOR A BIT USE THE OTHER DEMO BELOW.
 
 
 This demo at  https://webmcu-ai.github.io/local-llm-webgpu-on-webmcu-ai/index.html
