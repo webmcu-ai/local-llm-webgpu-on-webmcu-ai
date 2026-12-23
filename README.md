@@ -4,7 +4,7 @@ local-llm-webgpu-on-webmcu-ai
 
 
 
-This demo at  https://hpssjellis.github.io/local-llm-webgpu-on-webmcu-ai/index.html
+This demo at  https://webmcu-ai.github.io/local-llm-webgpu-on-webmcu-ai/index.html
 
 
 which hopefully will be made into a pwa soon
