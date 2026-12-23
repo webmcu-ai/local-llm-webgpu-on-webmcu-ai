@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local Model Shelf</title>
+<link rel="manifest" href="pwa/manifest.json">
+<script src="pwa/pwa.js"></script>
+<style>
+:root{color-scheme:light dark}
+body{font-family:system-ui,sans-serif;max-width:860px;margin:auto;padding:12px;line-height:1.45}
+h1{margin:4px 0}
+details{border:1px solid #8886;border-left:6px solid #2a8c82;border-radius:6px;padding:8px 12px;margin:12px 0}
+summary{font-weight:700;font-size:1.1rem;cursor:pointer}
+button,select,input{font:inherit;padding:5px 9px;margin:3px 2px}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+td{border-top:1px solid #8884;padding:5px;overflow-wrap:anywhere}
+code{background:#8883;padding:2px 5px;border-radius:4px;overflow-wrap:anywhere}
+meter{width:100%;height:22px}
+.myDanger{color:#d33}
+#myStatus{position:sticky;top:0;background:Canvas;padding:6px 0;font-weight:600}
+</style>
+</head>
+<body>
+<h1>Local Model Shelf</h1>
+<p>See and tidy the AI models on this computer. This page can only see browser storage for <code id="myOrigin"></code>.</p>
+<div id="myStatus">Ready.</div>
+
+<details open>
+<summary>1. Models stored in this browser</summary>
+<meter id="myMeter" min="0" max="1" value="0"></meter>
+<div id="myUsage"></div>
+<button onclick="myScan()">Refresh list</button>
+<button onclick="myPersist()">Ask browser to keep storage</button>
+<br>
+<button onclick="mySortBy('myDate')">Oldest first</button>
+<button onclick="mySortBy('mySize')">Biggest first</button>
+<p><b class="myDanger">Careful:</b> "other cache", "private file" and "database" entries may be offline files or saved work for your other apps on this address.</p>
+<p>Dates show when a file was saved, not when it was last used. Close other model pages before deleting.</p>
+<table id="myStore"></table>
+</details>
+
+<details>
+<summary>2. Add Hugging Face models</summary>
+<p><b>Transformers.js</b>: live list from the Hub. Downloading saves the model for pages on this address that use the same model and dtype.</p>
+<select id="myTask">
+<option value="text-generation">Chat / text</option>
+<option value="automatic-speech-recognition">Speech to text</option>
+<option value="image-classification">Image classification</option>
+<option value="feature-extraction">Embeddings (search)</option>
+</select>
+<select id="myDtype"><option>q4</option><option>q4f16</option><option>q8</option><option>fp16</option></select>
+<button onclick="myFindHub()">Show trending models</button>
+<table id="myHub"></table>
+<p><b>Diffusers.js</b> (image, video, music): only checkpoints on its supported list will load. Copy an ID into your Diffusers.js page to download it.</p>
+<button onclick="myFindDiffusers()">Show supported models</button>
+<table id="myDiff"></table>
+</details>
+
+<details>
+<summary>3. Ollama</summary>
+<p>Start Ollama. If this page is not on localhost, allow it first, then restart Ollama. The command allows every site listed in it, and replaces any list you set before:</p>
+<p>Windows: <code id="myWin"></code><br>Mac: <code id="myMac"></code><br>Linux: add <code id="myLin"></code> to the Ollama service.</p>
+<button onclick="myOllama()">Connect / refresh</button>
+<table id="myOll"></table>
+<input id="myPullName" list="myIdeas" placeholder="model:tag">
+<datalist id="myIdeas"><option>gemma4:e2b</option><option>gemma4:12b</option><option>qwen2.5-coder:7b</option><option>llama3.2:3b</option></datalist>
+<button onclick="myPull()">Download model</button>
+<a href="https://ollama.com/library" target="_blank">Browse the Ollama library</a>
+</details>
+
+<details>
+<summary>4. Chrome built-in AI</summary>
+<button onclick="myChromeCheck()">Check this browser</button>
+<table id="myChrome"></table>
+<button onclick="myChromeGet()">Download the Prompt API model</button>
+<p>A web page cannot update or remove this model, or tell which model (Gemini Nano or Gemma 4) is in use. Copy these into the address bar:</p>
+<table id="myLinks"></table>
+</details>
+
+<details>
+<summary>5. Other local model servers (view only)</summary>
+<p>Each server must be running with CORS turned on.</p>
+<button onclick="myServers()">Look for servers</button>
+<table id="myOther"></table>
+</details>
+
+<script type="module">
+const myOllamaUrl = 'http://localhost:11434';
+const myEl = (myId) => document.getElementById(myId);
+const mySay = (myText) => myEl('myStatus').textContent = myText;
+const myEsc = (myText) => String(myText).replace(/[&<>"']/g, (myC) => '&#' + myC.charCodeAt(0) + ';');
+const myGb = (myN) => myN > 1e9 ? (myN / 1e9).toFixed(2) + ' GB' : (myN / 1e6).toFixed(1) + ' MB';
+const myRow = (...myCells) => '<tr><td>' + myCells.join('</td><td>') + '</td></tr>';
+const myButton = (myLabel, myCall, myClass = '') => `<button class="${myClass}" onclick="${myCall}">${myLabel}</button>`;
+let myGroups = [], myHubIds = [], myDiffIds = [], myOllNames = [], mySort = 'myDate';
+
+// add your own sites here; the site you are on is added automatically
+const mySites = ['https://hpssjellis.github.io', 'https://webmcu-ai.github.io'];
+if (location.protocol.startsWith('http') && !['localhost', '127.0.0.1'].includes(location.hostname) && !mySites.includes(location.origin)) mySites.push(location.origin);
+
+const myFolderInfo = async (myHandle) => {
+  if (myHandle.kind === 'file') {
+    const myFile = await myHandle.getFile();
+    return { mySize: myFile.size, myDate: myFile.lastModified };
+  }
+  const myTotal = { mySize: 0, myDate: 0 };
+  for await (const myChild of myHandle.values()) {
+    const myInfo = await myFolderInfo(myChild);
+    myTotal.mySize += myInfo.mySize;
+    myTotal.myDate = Math.max(myTotal.myDate, myInfo.myDate);
+  }
+  return myTotal;
+};
+
+window.myScan = async () => {
+  mySay('Reading browser storage...');
+  const myMap = new Map();
+  const myAdd = (myName, myType, mySize, myDate, myRemove) => {
+    const myG = myMap.get(myType + myName) || { myName, myType, mySize: 0, myDate: 0, myRemovers: [] };
+    myG.mySize += mySize;
+    myG.myDate = Math.max(myG.myDate, myDate || 0);
+    myG.myRemovers.push(myRemove);
+    myMap.set(myType + myName, myG);
+  };
+  try {
+    for (const myCacheName of await caches.keys()) {
+      const myCache = await caches.open(myCacheName);
+      for (const myReq of await myCache.keys()) {
+        const myRes = await myCache.match(myReq);
+        const mySize = Number(myRes.headers.get('content-length')) || (await myRes.blob()).size;
+        const myHit = myReq.url.match(/huggingface\.co\/(?:api\/models\/)?([^/]+\/[^/]+)\/(?:resolve|tree|revision)\//);
+        myAdd(myHit ? myHit[1] : myCacheName, myHit ? 'model' : 'other cache', mySize, Date.parse(myRes.headers.get('date')), () => myCache.delete(myReq));
+      }
+    }
+    const myRoot = await navigator.storage.getDirectory();
+    for await (const [myName, myHandle] of myRoot.entries()) {
+      let myInfo = { mySize: 0, myDate: 0 };
+      try { myInfo = await myFolderInfo(myHandle); } catch (myErr) { console.warn(myName, myErr); }
+      myAdd(myName, 'private file', myInfo.mySize, myInfo.myDate, () => myRoot.removeEntry(myName, { recursive: true }));
+    }
+    for (const myDb of await (indexedDB.databases?.() || [])) {
+      myAdd(myDb.name, 'database', 0, 0, () => indexedDB.deleteDatabase(myDb.name));
+    }
+    const myE = await navigator.storage.estimate();
+    myEl('myMeter').value = myE.usage / myE.quota;
+    myEl('myUsage').textContent = myGb(myE.usage) + ' used of ' + myGb(myE.quota) + ' allowed';
+    myGroups = [...myMap.values()];
+    myShow();
+    mySay('Storage list updated.');
+  } catch (myErr) { mySay('Could not read storage: ' + myErr.message); }
+};
+const myShow = () => {
+  myGroups.sort((a, b) => mySort === 'mySize' ? b.mySize - a.mySize : a.myDate - b.myDate);
+  myEl('myStore').innerHTML = myGroups.map((myG, i) => myRow(
+    myEsc(myG.myName) + '<br><small class="' + (myG.myType === 'model' ? '' : 'myDanger') + '">' + myG.myType + '</small>',
+    myG.mySize ? myGb(myG.mySize) : 'size unknown',
+    myG.myDate ? Math.floor((Date.now() - myG.myDate) / 864e5) + ' days old' : 'age unknown',
+    myButton('Delete', `myDelete(${i})`, 'myDanger'))).join('') || myRow('Nothing stored for this address.');
+};
+window.mySortBy = (myKey) => { mySort = myKey; myShow(); };
+window.myDelete = async (i) => {
+  const myG = myGroups[i];
+  const myWarn = myG.myType === 'model' ? '' : ' It may belong to another of your apps, which could lose offline files or saved work.';
+  if (!confirm(`Delete ${myG.myType} "${myG.myName}"? Every page on ${location.origin} shares it.${myWarn}`)) return;
+  for (const myRemove of myG.myRemovers) await myRemove();
+  await myScan();
+};
+window.myPersist = async () => mySay(await navigator.storage.persist() ? 'The browser will keep this storage.' : 'The browser did not agree yet.');
+
+window.myFindHub = async () => {
+  try {
+    const myRes = await fetch(`https://huggingface.co/api/models?library=transformers.js&author=onnx-community&pipeline_tag=${myEl('myTask').value}&sort=trendingScore&limit=8`, { cache: 'no-store' });
+    const myTask = myEl('myTask').value;
+    myHubIds = (await myRes.json()).map((myM) => ({ myId: myM.id, myTask }));
+    myEl('myHub').innerHTML = myHubIds.map((myM, i) => myRow(
+      `<a href="https://huggingface.co/${myEsc(myM.myId)}/tree/main" target="_blank">${myEsc(myM.myId)}</a>`,
+      myButton('Download', `myGetHub(${i})`))).join('') || myRow('No models found.');
+  } catch (myErr) { mySay('Hub search failed: ' + myErr.message); }
+};
+// estimate only: adds the onnx files for this dtype plus the small config files
+const myHubSize = async (myId, myDtype) => {
+  try {
+    const myRes = await fetch(`https://huggingface.co/api/models/${myId}/tree/main?recursive=true`);
+    const myFiles = (await myRes.json()).filter((myF) => myF.type === 'file');
+    const mySuffix = { q4: '_q4', q4f16: '_q4f16', q8: '_quantized', fp16: '_fp16' }[myDtype];
+    const myPattern = new RegExp(`^onnx/.*${mySuffix}\\.onnx(_data(_\\d+)?)?$`);
+    let myModel = myFiles.filter((myF) => myPattern.test(myF.path));
+    if (!myModel.length) return 'size unknown, this dtype may be missing';
+    if (myModel.some((myF) => myF.path.includes('decoder_model_merged'))) {
+      myModel = myModel.filter((myF) => !/decoder_(model_q|model_fp|with_past)/.test(myF.path));
+    }
+    const myExtra = myFiles.filter((myF) => /^[^/]+\.(json|txt)$/.test(myF.path));
+    return 'about ' + myGb([...myModel, ...myExtra].reduce((mySum, myF) => mySum + myF.size, 0));
+  } catch (myErr) { return 'size unknown'; }
+};
+window.myGetHub = async (i) => {
+  const { myId, myTask } = myHubIds[i];
+  const myDtype = myEl('myDtype').value;
+  mySay('Checking download size...');
+  const mySize = await myHubSize(myId, myDtype);
+  if (!confirm(`Download ${myId} (${myDtype})? Size: ${mySize}.`)) return mySay('Download cancelled.');
+  try {
+    const { pipeline } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2');
+    const myPipe = await pipeline(myTask, myId, { dtype: myDtype, device: navigator.gpu ? 'webgpu' : 'wasm',
+      progress_callback: (myP) => myP.status === 'progress' && mySay(`${myP.file}: ${Math.round(myP.progress)}%`) });
+    await myPipe.dispose();
+    await myScan();
+    mySay(myId + ' saved.');
+  } catch (myErr) { mySay('Download failed (try another dtype): ' + myErr.message); }
+};
+window.myFindDiffusers = async () => {
+  try {
+    const myRes = await fetch('https://raw.githubusercontent.com/huggingface/diffusers.js/main/src/loaders/registry.ts', { cache: 'no-store' });
+    if (!myRes.ok) throw new Error('list not found');
+    const myFound = (await myRes.text()).match(/(?<=["'])[\w.-]+\/[\w.-]+(?=["'])/g) || [];
+    myDiffIds = [...new Set(myFound)].filter((myId) => !myId.startsWith('.') && !myId.endsWith('.js'));
+  } catch (myErr) { myDiffIds = []; }
+  if (!myDiffIds.length) myDiffIds = ['prism-ml/bonsai-image-ternary-4B-mlx-2bit'];
+  myEl('myDiff').innerHTML = myDiffIds.map((myId, i) => myRow(
+    `<a href="https://huggingface.co/${myEsc(myId)}" target="_blank">${myEsc(myId)}</a>`,
+    myButton('Copy ID', `myCopy(myDiffId(${i}))`))).join('');
+};
+window.myDiffId = (i) => myDiffIds[i];
+window.myCopy = async (myText) => { await navigator.clipboard.writeText(myText); mySay('Copied ' + myText); };
+
+const myCall = async (myPath, myBody, myMethod = 'POST') => {
+  const myRes = await fetch(myOllamaUrl + myPath, myBody ? { method: myMethod, body: JSON.stringify(myBody) } : { cache: 'no-store' });
+  if (!myRes.ok) throw new Error('Ollama error ' + myRes.status);
+  return myRes;
+};
+window.myOllama = async () => {
+  try {
+    const myTags = (await (await myCall('/api/tags')).json()).models;
+    const myRunning = (await (await myCall('/api/ps')).json()).models.map((myM) => myM.name);
+    myOllNames = myTags.map((myM) => myM.name);
+    myEl('myOll').innerHTML = myTags.map((myM, i) => myRow(
+      myEsc(myM.name) + (myRunning.includes(myM.name) ? ' <b>(in memory)</b>' : ''),
+      myGb(myM.size),
+      'changed ' + new Date(myM.modified_at).toLocaleDateString(),
+      (myRunning.includes(myM.name) ? myButton('Unload', `myKeep(${i},0)`) : myButton('Load', `myKeep(${i},'10m')`)) +
+      myButton('Delete', `myOllDelete(${i})`, 'myDanger'))).join('') || myRow('No models yet.');
+    mySay('Ollama connected.');
+  } catch (myErr) { mySay('Cannot reach Ollama. Is it running and is this address allowed? ' + myErr.message); }
+};
+window.myKeep = async (i, myTime) => {
+  try {
+    mySay('Working...');
+    await (await myCall('/api/generate', { model: myOllNames[i], keep_alive: myTime })).text();
+    await myOllama();
+  } catch (myErr) { mySay(myErr.message + ' (embedding models cannot be loaded this way)'); }
+};
+window.myOllDelete = async (i) => {
+  if (!confirm(`Delete ${myOllNames[i]} from this computer?`)) return;
+  try { await myCall('/api/delete', { model: myOllNames[i] }, 'DELETE'); await myOllama(); }
+  catch (myErr) { mySay(myErr.message); }
+};
+window.myPull = async () => {
+  const myName = myEl('myPullName').value.trim();
+  if (!myName) return mySay('Type a model name first.');
+  try {
+    const myReader = (await myCall('/api/pull', { model: myName })).body.pipeThrough(new TextDecoderStream()).getReader();
+    let myBuffer = '';
+    while (true) {
+      const { value, done } = await myReader.read();
+      if (done) break;
+      const myLines = (myBuffer + value).split('\n');
+      myBuffer = myLines.pop();
+      for (const myLine of myLines.filter(Boolean)) {
+        const myP = JSON.parse(myLine);
+        if (myP.error) throw new Error(myP.error);
+        mySay(myP.status + (myP.total ? ' ' + Math.round(100 * (myP.completed || 0) / myP.total) + '%' : ''));
+      }
+    }
+    await myOllama();
+  } catch (myErr) { mySay('Download failed: ' + myErr.message); }
+};
+
+window.myChromeCheck = async () => {
+  const myRows = [];
+  for (const myName of ['LanguageModel', 'Summarizer', 'Writer', 'Rewriter', 'LanguageDetector']) {
+    let myState = 'not in this browser';
+    try { if (myName in self) myState = await self[myName].availability(); }
+    catch (myErr) { myState = myErr.message; }
+    myRows.push(myRow(myName === 'LanguageModel' ? 'Prompt API' : myName, myEsc(myState)));
+  }
+  myEl('myChrome').innerHTML = myRows.join('');
+};
+window.myChromeGet = async () => {
+  try {
+    const mySession = await LanguageModel.create({ monitor: (m) => m.addEventListener('downloadprogress', (e) => mySay('Chrome model ' + Math.round(e.loaded * 100) + '%')) });
+    mySession.destroy();
+    await myChromeCheck();
+    mySay('Chrome model is ready.');
+  } catch (myErr) { mySay('Not available: ' + myErr.message); }
+};
+const myChromeLinks = [
+  ['chrome://flags/#gemma4-for-built-in-ai', 'Turn on Gemma 4 (if your Chrome has the flag)'],
+  ['chrome://on-device-internals', 'Model status, version and size'],
+  ['chrome://components', 'Update: find Optimization Guide On Device Model'],
+  ['chrome://settings/system', 'Remove: turn off on-device AI, if the switch is there']
+];
+window.myLinkUrl = (i) => myChromeLinks[i][0];
+myEl('myLinks').innerHTML = myChromeLinks.map((myL, i) => myRow(`<code>${myL[0]}</code><br>${myL[1]}`, myButton('Copy', `myCopy(myLinkUrl(${i}))`))).join('');
+
+window.myServers = async () => {
+  mySay('Looking...');
+  const myList = [['LM Studio', 1234], ['llama.cpp or LocalAI', 8080], ['Jan', 1337], ['KoboldCpp', 5001], ['GPT4All', 4891]];
+  const myRows = await Promise.all(myList.map(async ([myName, myPort]) => {
+    try {
+      const myRes = await fetch(`http://localhost:${myPort}/v1/models`, { signal: AbortSignal.timeout(3000) });
+      const myModels = (await myRes.json()).data.map((myM) => myEsc(myM.id)).join('<br>');
+      return myRow(myName + ' :' + myPort, myModels || 'running, no models');
+    } catch (myErr) { return myRow(myName + ' :' + myPort, 'not found or blocked'); }
+  }));
+  myEl('myOther').innerHTML = myRows.join('');
+  mySay('Server check done.');
+};
+
+const myAllowed = mySites.join(',');
+myEl('myOrigin').textContent = location.origin;
+myEl('myWin').textContent = `setx OLLAMA_ORIGINS "${myAllowed}"`;
+myEl('myMac').textContent = `launchctl setenv OLLAMA_ORIGINS "${myAllowed}"`;
+myEl('myLin').textContent = `Environment="OLLAMA_ORIGINS=${myAllowed}"`;
+myScan();
+</script>
+</body>
+</html>
