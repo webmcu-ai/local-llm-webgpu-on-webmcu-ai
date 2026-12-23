@@ -12,6 +12,11 @@ which hopefully will be made into a pwa soon
 
 Same repository but on my other github organization   [Jeremy Ellis Github Profile ](https://github.com/hpssjellis)
 
-
+That github is
 https://github.com/hpssjellis/local-llm-webgpu-checks
+
+
+and the active webpage is  https://hpssjellis.github.io/local-llm-webgpu-checks/index.html
+
+
 
