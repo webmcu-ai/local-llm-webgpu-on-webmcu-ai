@@ -4,17 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Local Model Shelf</title>
-
-
-
-
-<!--  not active yet --> 
 <link rel="manifest" href="pwa/manifest.json">
 <script src="pwa/pwa.js"></script>
-
-
-
-  
 <style>
 :root{color-scheme:light dark}
 body{font-family:system-ui,sans-serif;max-width:860px;margin:auto;padding:12px;line-height:1.45}
@@ -41,7 +32,11 @@ meter{width:100%;height:22px}
 <div id="myUsage"></div>
 <button onclick="myScan()">Refresh list</button>
 <button onclick="myPersist()">Ask browser to keep storage</button>
-<p>Oldest first. Dates show when a file was saved, not when it was last used. Close other model pages before deleting.</p>
+<br>
+<button onclick="mySortBy('myDate')">Oldest first</button>
+<button onclick="mySortBy('mySize')">Biggest first</button>
+<p><b class="myDanger">Careful:</b> "other cache", "private file" and "database" entries may be offline files or saved work for your other apps on this address.</p>
+<p>Dates show when a file was saved, not when it was last used. Close other model pages before deleting.</p>
 <table id="myStore"></table>
 </details>
 
@@ -64,7 +59,7 @@ meter{width:100%;height:22px}
 
 <details>
 <summary>3. Ollama</summary>
-<p>Start Ollama. If this page is not on localhost, allow it first, then restart Ollama:</p>
+<p>Start Ollama. If this page is not on localhost, allow it first, then restart Ollama. The command allows every site listed in it, and replaces any list you set before:</p>
 <p>Windows: <code id="myWin"></code><br>Mac: <code id="myMac"></code><br>Linux: add <code id="myLin"></code> to the Ollama service.</p>
 <button onclick="myOllama()">Connect / refresh</button>
 <table id="myOll"></table>
@@ -98,7 +93,25 @@ const myEsc = (myText) => String(myText).replace(/[&<>"']/g, (myC) => '&#' + myC
 const myGb = (myN) => myN > 1e9 ? (myN / 1e9).toFixed(2) + ' GB' : (myN / 1e6).toFixed(1) + ' MB';
 const myRow = (...myCells) => '<tr><td>' + myCells.join('</td><td>') + '</td></tr>';
 const myButton = (myLabel, myCall, myClass = '') => `<button class="${myClass}" onclick="${myCall}">${myLabel}</button>`;
-let myGroups = [], myHubIds = [], myDiffIds = [], myOllNames = [];
+let myGroups = [], myHubIds = [], myDiffIds = [], myOllNames = [], mySort = 'myDate';
+
+// add your own sites here; the site you are on is added automatically
+const mySites = ['https://hpssjellis.github.io', 'https://webmcu-ai.github.io'];
+if (location.protocol.startsWith('http') && !['localhost', '127.0.0.1'].includes(location.hostname) && !mySites.includes(location.origin)) mySites.push(location.origin);
+
+const myFolderInfo = async (myHandle) => {
+  if (myHandle.kind === 'file') {
+    const myFile = await myHandle.getFile();
+    return { mySize: myFile.size, myDate: myFile.lastModified };
+  }
+  const myTotal = { mySize: 0, myDate: 0 };
+  for await (const myChild of myHandle.values()) {
+    const myInfo = await myFolderInfo(myChild);
+    myTotal.mySize += myInfo.mySize;
+    myTotal.myDate = Math.max(myTotal.myDate, myInfo.myDate);
+  }
+  return myTotal;
+};
 
 window.myScan = async () => {
   mySay('Reading browser storage...');
@@ -122,8 +135,9 @@ window.myScan = async () => {
     }
     const myRoot = await navigator.storage.getDirectory();
     for await (const [myName, myHandle] of myRoot.entries()) {
-      const myFile = myHandle.kind === 'file' ? await myHandle.getFile() : null;
-      myAdd(myName, 'private file', myFile ? myFile.size : 0, myFile && myFile.lastModified, () => myRoot.removeEntry(myName, { recursive: true }));
+      let myInfo = { mySize: 0, myDate: 0 };
+      try { myInfo = await myFolderInfo(myHandle); } catch (myErr) { console.warn(myName, myErr); }
+      myAdd(myName, 'private file', myInfo.mySize, myInfo.myDate, () => myRoot.removeEntry(myName, { recursive: true }));
     }
     for (const myDb of await (indexedDB.databases?.() || [])) {
       myAdd(myDb.name, 'database', 0, 0, () => indexedDB.deleteDatabase(myDb.name));
@@ -131,18 +145,24 @@ window.myScan = async () => {
     const myE = await navigator.storage.estimate();
     myEl('myMeter').value = myE.usage / myE.quota;
     myEl('myUsage').textContent = myGb(myE.usage) + ' used of ' + myGb(myE.quota) + ' allowed';
-    myGroups = [...myMap.values()].sort((a, b) => a.myDate - b.myDate);
-    myEl('myStore').innerHTML = myGroups.map((myG, i) => myRow(
-      myEsc(myG.myName) + '<br><small>' + myG.myType + '</small>',
-      myG.mySize ? myGb(myG.mySize) : 'size unknown',
-      myG.myDate ? Math.floor((Date.now() - myG.myDate) / 864e5) + ' days old' : 'age unknown',
-      myButton('Delete', `myDelete(${i})`, 'myDanger'))).join('') || myRow('Nothing stored for this address.');
+    myGroups = [...myMap.values()];
+    myShow();
     mySay('Storage list updated.');
   } catch (myErr) { mySay('Could not read storage: ' + myErr.message); }
 };
+const myShow = () => {
+  myGroups.sort((a, b) => mySort === 'mySize' ? b.mySize - a.mySize : a.myDate - b.myDate);
+  myEl('myStore').innerHTML = myGroups.map((myG, i) => myRow(
+    myEsc(myG.myName) + '<br><small class="' + (myG.myType === 'model' ? '' : 'myDanger') + '">' + myG.myType + '</small>',
+    myG.mySize ? myGb(myG.mySize) : 'size unknown',
+    myG.myDate ? Math.floor((Date.now() - myG.myDate) / 864e5) + ' days old' : 'age unknown',
+    myButton('Delete', `myDelete(${i})`, 'myDanger'))).join('') || myRow('Nothing stored for this address.');
+};
+window.mySortBy = (myKey) => { mySort = myKey; myShow(); };
 window.myDelete = async (i) => {
   const myG = myGroups[i];
-  if (!confirm(`Delete ${myG.myType} "${myG.myName}"? Every page on ${location.origin} shares it.`)) return;
+  const myWarn = myG.myType === 'model' ? '' : ' It may belong to another of your apps, which could lose offline files or saved work.';
+  if (!confirm(`Delete ${myG.myType} "${myG.myName}"? Every page on ${location.origin} shares it.${myWarn}`)) return;
   for (const myRemove of myG.myRemovers) await myRemove();
   await myScan();
 };
@@ -158,12 +178,31 @@ window.myFindHub = async () => {
       myButton('Download', `myGetHub(${i})`))).join('') || myRow('No models found.');
   } catch (myErr) { mySay('Hub search failed: ' + myErr.message); }
 };
+// estimate only: adds the onnx files for this dtype plus the small config files
+const myHubSize = async (myId, myDtype) => {
+  try {
+    const myRes = await fetch(`https://huggingface.co/api/models/${myId}/tree/main?recursive=true`);
+    const myFiles = (await myRes.json()).filter((myF) => myF.type === 'file');
+    const mySuffix = { q4: '_q4', q4f16: '_q4f16', q8: '_quantized', fp16: '_fp16' }[myDtype];
+    const myPattern = new RegExp(`^onnx/.*${mySuffix}\\.onnx(_data(_\\d+)?)?$`);
+    let myModel = myFiles.filter((myF) => myPattern.test(myF.path));
+    if (!myModel.length) return 'size unknown, this dtype may be missing';
+    if (myModel.some((myF) => myF.path.includes('decoder_model_merged'))) {
+      myModel = myModel.filter((myF) => !/decoder_(model_q|model_fp|with_past)/.test(myF.path));
+    }
+    const myExtra = myFiles.filter((myF) => /^[^/]+\.(json|txt)$/.test(myF.path));
+    return 'about ' + myGb([...myModel, ...myExtra].reduce((mySum, myF) => mySum + myF.size, 0));
+  } catch (myErr) { return 'size unknown'; }
+};
 window.myGetHub = async (i) => {
   const { myId, myTask } = myHubIds[i];
-  if (!confirm(`Download ${myId}? It may be several GB. Check its file sizes first.`)) return;
+  const myDtype = myEl('myDtype').value;
+  mySay('Checking download size...');
+  const mySize = await myHubSize(myId, myDtype);
+  if (!confirm(`Download ${myId} (${myDtype})? Size: ${mySize}.`)) return mySay('Download cancelled.');
   try {
     const { pipeline } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2');
-    const myPipe = await pipeline(myTask, myId, { dtype: myEl('myDtype').value, device: navigator.gpu ? 'webgpu' : 'wasm',
+    const myPipe = await pipeline(myTask, myId, { dtype: myDtype, device: navigator.gpu ? 'webgpu' : 'wasm',
       progress_callback: (myP) => myP.status === 'progress' && mySay(`${myP.file}: ${Math.round(myP.progress)}%`) });
     await myPipe.dispose();
     await myScan();
@@ -278,10 +317,11 @@ window.myServers = async () => {
   mySay('Server check done.');
 };
 
+const myAllowed = mySites.join(',');
 myEl('myOrigin').textContent = location.origin;
-myEl('myWin').textContent = `setx OLLAMA_ORIGINS "${location.origin}"`;
-myEl('myMac').textContent = `launchctl setenv OLLAMA_ORIGINS "${location.origin}"`;
-myEl('myLin').textContent = `Environment="OLLAMA_ORIGINS=${location.origin}"`;
+myEl('myWin').textContent = `setx OLLAMA_ORIGINS "${myAllowed}"`;
+myEl('myMac').textContent = `launchctl setenv OLLAMA_ORIGINS "${myAllowed}"`;
+myEl('myLin').textContent = `Environment="OLLAMA_ORIGINS=${myAllowed}"`;
 myScan();
 </script>
 </body>
