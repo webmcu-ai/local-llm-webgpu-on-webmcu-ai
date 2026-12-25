@@ -59,7 +59,10 @@ meter{width:100%;height:22px}
 
 <details>
 <summary>3. Ollama</summary>
-<p>Start Ollama. If this page is not on localhost, allow it first, then restart Ollama. The command allows every site listed in it, and replaces any list you set before:</p>
+<p>Ollama is shared by the whole computer, so every allowed site sees the same models.</p>
+<p>The browser sets this page's address (its origin) and nothing on the page can change it. The box below only changes the commands to copy, not where this page connects from.</p>
+<p><label>Site to allow: <input id="mySite" size="36" onchange="myCommands()"></label></p>
+<p>Start Ollama. If this page is not on localhost, run your command, then restart Ollama. It replaces any list you set before, so to allow two sites put both in the box with a comma between them.</p>
 <p>Windows: <code id="myWin"></code><br>Mac: <code id="myMac"></code><br>Linux: add <code id="myLin"></code> to the Ollama service.</p>
 <button onclick="myOllama()">Connect / refresh</button>
 <table id="myOll"></table>
@@ -94,10 +97,6 @@ const myGb = (myN) => myN > 1e9 ? (myN / 1e9).toFixed(2) + ' GB' : (myN / 1e6).t
 const myRow = (...myCells) => '<tr><td>' + myCells.join('</td><td>') + '</td></tr>';
 const myButton = (myLabel, myCall, myClass = '') => `<button class="${myClass}" onclick="${myCall}">${myLabel}</button>`;
 let myGroups = [], myHubIds = [], myDiffIds = [], myOllNames = [], mySort = 'myDate';
-
-// add your own sites here; the site you are on is added automatically
-const mySites = ['https://hpssjellis.github.io', 'https://webmcu-ai.github.io'];
-if (location.protocol.startsWith('http') && !['localhost', '127.0.0.1'].includes(location.hostname) && !mySites.includes(location.origin)) mySites.push(location.origin);
 
 const myFolderInfo = async (myHandle) => {
   if (myHandle.kind === 'file') {
@@ -317,11 +316,15 @@ window.myServers = async () => {
   mySay('Server check done.');
 };
 
-const myAllowed = mySites.join(',');
+window.myCommands = () => {
+  const mySite = myEl('mySite').value.trim();
+  myEl('myWin').textContent = `setx OLLAMA_ORIGINS "${mySite}"`;
+  myEl('myMac').textContent = `launchctl setenv OLLAMA_ORIGINS "${mySite}"`;
+  myEl('myLin').textContent = `Environment="OLLAMA_ORIGINS=${mySite}"`;
+};
 myEl('myOrigin').textContent = location.origin;
-myEl('myWin').textContent = `setx OLLAMA_ORIGINS "${myAllowed}"`;
-myEl('myMac').textContent = `launchctl setenv OLLAMA_ORIGINS "${myAllowed}"`;
-myEl('myLin').textContent = `Environment="OLLAMA_ORIGINS=${myAllowed}"`;
+myEl('mySite').value = location.origin;
+myCommands();
 myScan();
 </script>
 </body>
